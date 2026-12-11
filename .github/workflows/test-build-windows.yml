@@ -1,0 +1,52 @@
+# Personal test build: an unsigned Windows installer of this branch, for trying it
+# before it is merged. Not part of the upstream PR. Runs on every push to this branch
+# (workflow_dispatch only works once a workflow exists on the default branch).
+name: Test build (Windows, unsigned)
+
+on:
+  push:
+    branches: [test-build/windows]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-win:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+
+      # Same toolchain as the release job: Node 24, pnpm, Python and MSVC for native modules.
+      - uses: ./.github/actions/setup-build
+        with:
+          build-variant: canary
+          windows-native: 'true'
+
+      - name: Build app
+        shell: bash
+        run: pnpm run build
+
+      # The canary config, minus Azure code signing and publishing, so a fork without
+      # General Action's secrets can package it. Installs as "Emdash Canary", with its own
+      # data folder, next to a normal Emdash install.
+      - name: Package unsigned installer
+        shell: bash
+        working-directory: apps/emdash-desktop
+        run: |
+          cat > electron-builder.unsigned.config.ts <<'TS'
+          import base from './electron-builder.canary.config.ts';
+          const config = { ...base, publish: null, win: { ...base.win } };
+          delete (config.win as Record<string, unknown>).azureSignOptions;
+          export default config;
+          TS
+          pnpm exec electron-builder --win --x64 --publish never --config electron-builder.unsigned.config.ts
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: emdash-canary-win-x64-unsigned
+          path: |
+            apps/emdash-desktop/release/*.exe
+            apps/emdash-desktop/dist/*.exe
+          if-no-files-found: warn
+          retention-days: 14
